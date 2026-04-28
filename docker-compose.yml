@@ -1,0 +1,107 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: cyberagent_postgres
+    environment:
+      POSTGRES_USER: cyberagent
+      POSTGRES_PASSWORD: password123
+      POSTGRES_DB: cyberagent
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cyberagent"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - cyberagent_network
+
+  # ChromaDB Vector Database
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: cyberagent_chromadb
+    ports:
+      - "8001:8000"
+    environment:
+      CHROMA_DB_IMPL: duckdb
+      PERSIST_DIRECTORY: /chroma/data
+    volumes:
+      - chromadb_data:/chroma/data
+    networks:
+      - cyberagent_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/heartbeat"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Backend FastAPI Server
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: cyberagent_backend
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://cyberagent:password123@postgres:5432/cyberagent
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_USER: cyberagent
+      DATABASE_PASSWORD: password123
+      DATABASE_NAME: cyberagent
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-your_api_key_here}
+      JWT_SECRET: your_super_secret_key_change_this_in_production
+      CHROMA_HOST: chromadb
+      CHROMA_PORT: 8000
+      ALLOWED_ORIGINS: http://localhost:3000,http://frontend:3000
+      ENVIRONMENT: development
+    depends_on:
+      postgres:
+        condition: service_healthy
+      chromadb:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    networks:
+      - cyberagent_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Frontend React App
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: cyberagent_frontend
+    ports:
+      - "3000:4173"
+    environment:
+      VITE_API_URL: http://localhost:8000
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend/src:/app/src
+    networks:
+      - cyberagent_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4173"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  chromadb_data:
+
+networks:
+  cyberagent_network:
+    driver: bridge
